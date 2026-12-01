@@ -24,7 +24,11 @@ public sealed class MainForm : Form
     // ---- Simulator controls ----
     readonly TrackBar _riderOutput = new() { Minimum = 0, Maximum = 150, Value = 100, TickFrequency = 10, Width = 260 };
     readonly Label _riderOutputLabel = new() { AutoSize = true };
-    readonly NumericUpDown _grade = Num(-10, 20, 1, 0.5m, 0);
+    readonly NumericUpDown _grade = Num(-30, 30, 1, 0.5m, 0);
+    readonly GameGradeServer _gameGrade = new();
+    readonly CheckBox _useGame = new() { Text = "Grade from Trackmania plugin, port", AutoSize = true };
+    readonly NumericUpDown _gamePort = Num(1024, 65535, 0, 1, GameGradeServer.DefaultPort);
+    readonly Label _gameStatus = new() { AutoSize = true, ForeColor = Color.DimGray, MaximumSize = new Size(330, 0) };
     readonly CheckBox _pedaling = new() { Text = "Pedaling", Checked = true, AutoSize = true };
     readonly Label _gearLabel = new() { AutoSize = true, Font = new Font(DefaultFont, FontStyle.Bold) };
     readonly TrackBar _leftPaddle = new() { Minimum = 0, Maximum = 100, Width = 125, TickFrequency = 25 };
@@ -81,6 +85,7 @@ public sealed class MainForm : Form
         Controls.Add(layout);
 
         LoadConfigIntoControls();
+        ApplyGameServer();
         _timer.Tick += (_, _) => OnTick();
         _timer.Start();
     }
@@ -106,6 +111,13 @@ public sealed class MainForm : Form
             _mapper.GradePercent = grade;                                  // ERG on: new target is sent
             if (!_config.Erg.Enabled) await _session.SetGradeAsync(grade); // ERG off: plain SIM mode
         };
+        p.Controls.Add(Row(_useGame, _gamePort));
+        p.Controls.Add(_gameStatus);
+
+        // Grade from the game arrives on a background thread; apply it through the Grade box so
+        // manual and game grades take exactly the same path.
+        _gameGrade.GradeReceived += (_, g) => OnUiThread(() => SetGradeFromGame(g));
+        _gameGrade.NoCar += (_, _) => OnUiThread(() => SetGradeFromGame(0));
 
         p.Controls.Add(Header("Zwift Play — gears"));
         p.Controls.Add(Row(
@@ -185,12 +197,12 @@ public sealed class MainForm : Form
         var save = new Button { Text = "Save", AutoSize = true };
         save.Click += (_, _) => Save();
         var reset = new Button { Text = "Reset to defaults", AutoSize = true };
-        reset.Click += (_, _) => { _config = new MappingConfig(); _mapper.Config = _config; LoadConfigIntoControls(); };
+        reset.Click += (_, _) => { _config = new MappingConfig(); _mapper.Config = _config; LoadConfigIntoControls(); ApplyGameServer(); };
         p.Controls.Add(Row(save, reset));
         p.Controls.Add(_savedLabel);
 
-        foreach (var n in new[] { _ergTarget, _wattsPerGrade, _tolerance, _deadzone }) n.ValueChanged += (_, _) => ConfigChanged();
-        foreach (var c in new[] { _powerEnabled, _paddlesEnabled, _invert }) c.CheckedChanged += (_, _) => ConfigChanged();
+        foreach (var n in new[] { _ergTarget, _wattsPerGrade, _tolerance, _deadzone, _gamePort }) n.ValueChanged += (_, _) => ConfigChanged();
+        foreach (var c in new[] { _powerEnabled, _paddlesEnabled, _invert, _useGame }) c.CheckedChanged += (_, _) => ConfigChanged();
         return p.Parent!;
     }
 
@@ -214,6 +226,8 @@ public sealed class MainForm : Form
         _paddlesEnabled.Checked = _config.Paddles.Enabled;
         _deadzone.Value = Clamp(_deadzone, _config.Paddles.DeadzonePercent);
         _invert.Checked = _config.Paddles.Invert;
+        _useGame.Checked = _config.Game.Enabled;
+        _gamePort.Value = Clamp(_gamePort, _config.Game.Port);
         _buttonRows = new BindingList<ButtonMapping>(_config.Buttons); // edits go straight into the config's list
         _buttonGrid.DataSource = _buttonRows;
         _loading = false;
@@ -229,6 +243,9 @@ public sealed class MainForm : Form
         _config.Paddles.Enabled = _paddlesEnabled.Checked;
         _config.Paddles.DeadzonePercent = (int)_deadzone.Value;
         _config.Paddles.Invert = _invert.Checked;
+        _config.Game.Enabled = _useGame.Checked;
+        _config.Game.Port = (int)_gamePort.Value;
+        ApplyGameServer();
         _mapper.Refresh();
         _savedLabel.Text = "Unsaved changes";
     }
@@ -279,6 +296,8 @@ public sealed class MainForm : Form
 
         _riderOutputLabel.Text = $"{_riderOutput.Value} %";
         _gearLabel.Text = $"Gear {_session.Gearbox.Gear}/{_session.Gearbox.GearCount}";
+        _gameStatus.Text = GameStatusText();
+        _grade.Enabled = !(_config.Game.Enabled && _gameGrade.IsClientConnected); // the game is driving it
         var target = _mapper.ErgTargetWatts;
         var onAt = _mapper.R2OnAtWatts;
         _thresholdNow.Text = _config.Erg.Enabled
@@ -295,9 +314,36 @@ public sealed class MainForm : Form
         _buttonsOut.Text = s.Buttons == XButtons.None ? "—" : s.Buttons.ToString();
     }
 
+    void SetGradeFromGame(double grade)
+    {
+        if (!_config.Game.Enabled) return;
+        _grade.Value = Math.Clamp((decimal)Math.Round(grade, 2), _grade.Minimum, _grade.Maximum);
+    }
+
+    /// <summary>Starts, restarts (port changed) or stops the listener to match the config.</summary>
+    void ApplyGameServer()
+    {
+        if (!_config.Game.Enabled) { _gameGrade.Stop(); return; }
+        if (!_gameGrade.IsListening || _gameGrade.Port != _config.Game.Port) _gameGrade.Start(_config.Game.Port);
+    }
+
+    void OnUiThread(Action action)
+    {
+        if (IsHandleCreated && !IsDisposed) BeginInvoke(action);
+    }
+
+    string GameStatusText()
+    {
+        if (!_config.Game.Enabled) return "Off: grade is set by hand above.";
+        if (!_gameGrade.IsListening) return $"Not listening: {_gameGrade.Error ?? "stopped"}";
+        if (!_gameGrade.IsClientConnected) return $"Waiting for the Trackmania plugin on 127.0.0.1:{_gameGrade.Port}…";
+        return _gameGrade.LastGrade is { } g ? $"Trackmania connected, grade {g:+0.0;-0.0;0.0} %" : "Trackmania connected, no car (menu)";
+    }
+
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
         _timer.Stop();
+        _gameGrade.Dispose();
         _mapper.Dispose(); // returns the pad to neutral
         _pad.Dispose();
         _session.Dispose();

@@ -1,0 +1,11 @@
+[meta]
+name = "TmZwift Grade"
+author = "JohanThomsen"
+category = "Utilities"
+version = "0.1.0"
+
+[game]
+supported_games = [ "next" ]
+
+[script]
+dependencies = [ "VehicleState" ]

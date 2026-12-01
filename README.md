@@ -52,6 +52,11 @@ A virtual Xbox 360 controller that games see as a normal XInput pad:
   Without it, the app runs in preview mode and shows what it would send.
 - The mapping logic (`ZwiftKit.Gamepad`) has no Windows dependency and works with any `RideSession`, simulated or real.
 
+## Trackmania plugin
+
+`plugin/` is an Openplanet plugin that sends the road grade under your car to the app, so climbs in game raise the
+ERG target. See `plugin/README.md` for install steps (needs Openplanet's Developer signature mode).
+
 ## Using it in your app
 
 ```csharp

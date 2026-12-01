@@ -7,6 +7,7 @@ namespace ZwiftKit.Gamepad;
 public sealed class MappingConfig
 {
     public ErgTriggerConfig Erg { get; set; } = new();
+    public GameGradeConfig Game { get; set; } = new();
     public PaddleStickConfig Paddles { get; set; } = new();
     public List<ButtonMapping> Buttons { get; set; } = new() { new(PlaySide.Right, PlayButton.A, XButtons.A) };
 
@@ -60,6 +61,16 @@ public sealed class ErgTriggerConfig
 
     /// <summary>R2 is on while power is at most this percentage below the current target.</summary>
     public double TolerancePercent { get; set; } = 10;
+}
+
+/// <summary>Road grade from the Trackmania plugin (see <see cref="GameGradeServer"/>).</summary>
+public sealed class GameGradeConfig
+{
+    /// <summary>Listen for the plugin and use its grade instead of the manual grade.</summary>
+    public bool Enabled { get; set; } = true;
+
+    /// <summary>TCP port on 127.0.0.1; must match the plugin's Port setting.</summary>
+    public int Port { get; set; } = GameGradeServer.DefaultPort;
 }
 
 /// <summary>Zwift Play paddle tilt → left stick X (left paddle = left, right paddle = right).</summary>

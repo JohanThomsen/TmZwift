@@ -21,7 +21,8 @@ src/ZwiftKit.Simulation   SimulatedWorld (clock + physics), SimulatedKickrCore, 
 src/ZwiftKit.Gamepad      GamepadMapper (RideSession → XInput state), MappingConfig, IErgTargetPolicy (no Windows deps)
 app/ZwiftKit.GamepadApp   WinForms UI (net7.0-windows) + ViGEmXboxGamepad (Nefarius.ViGEm.Client 1.21.256)
 demo/ZwiftKit.Demo        console sim: interactive, or --script NDJSON [--raw] [--encrypted] [--ftms]
-tests/ZwiftKit.Tests      xUnit, 48 tests
+tests/ZwiftKit.Tests      xUnit, 62 tests
+plugin/                   Trackmania Openplanet plugin (AngelScript): sends in-game road grade to the app
 ```
 
 Commands: `dotnet build`, `dotnet test`, `dotnet run --project app/ZwiftKit.GamepadApp`.
@@ -66,6 +67,23 @@ Commands: `dotnet build`, `dotnet test`, `dotnet run --project app/ZwiftKit.Game
 - Config: `%APPDATA%\ZwiftKit\gamepad-mapping.json`. The mapper returns the pad to neutral on dispose.
 - Simulator in the app: a "rider output vs. ERG target" slider (`Rider.ErgOutputPercent`) to simulate falling short or surging.
 
+## Trackmania plugin (plugin/)
+
+- Openplanet plugin for Trackmania 2020 ("next"). Reads `VehicleState::ViewingPlayerState()` (dependency
+  `VehicleState`), grade = `WorldVel.y / horizontal speed × 100` (falls back to `Dir` below 10 km/h), holds the value
+  while airborne, smooths it, clamps ±25 %. Sends `grade <pct>` lines (10 Hz) over TCP to `127.0.0.1:47821`.
+  The app's `GameGradeServer` (in ZwiftKit.Gamepad) listens and feeds the grade into the **Grade** box, then `GamepadMapper.GradePercent` → ERG target.
+  `nocar` → grade 0. Protocol details are in `plugin/README.md`.
+- **openplanet.dev returns HTTP 402 to automated fetches.** Research APIs from local sources instead:
+  `%USERPROFILE%\OpenplanetNext\Openplanet.h` (engine classes, e.g. `CSceneVehicleVisState`), the bundled core
+  plugins in `<game>\Openplanet\Plugins\` (plain folders; game = `C:\Program Files (x86)\Ubisoft\Ubisoft Game Launcher\games\Trackmania`
+  on the original PC), and installed `.op` plugins in `OpenplanetNext\Plugins` (zip files; Dashboard, TrackmaniaBingo and ghosts-pp were useful).
+- Confirmed API facts: `Update(float dt)` dt is in **ms**. `Net::Socket.Write(string)` **length-prefixes**, so text
+  goes through a `MemoryBuffer` + `Write(buf, buf.GetSize())`. `Connect(host, uint16 port)`, then poll `IsReady()` with `yield()`.
+- Loading: needs **Developer signature mode** (Settings.ini had `DeveloperMode=false`). The plugin folder is linked
+  into Openplanet with a junction: `mklink /J %USERPROFILE%\OpenplanetNext\Plugins\TmZwiftGrade <repo>\plugin`.
+  Compile errors go to `%USERPROFILE%\OpenplanetNext\Openplanet.log`, so grep it for "TmZwift".
+
 ## Gotchas learned the hard way
 
 - **ViGEmBus driver** must be installed on the PC (https://github.com/nefarius/ViGEmBus/releases), otherwise the app
@@ -84,5 +102,6 @@ Commands: `dotnet build`, `dotnet test`, `dotnet run --project app/ZwiftKit.Game
 - Done: simulator, protocols, encryption, ERG→R2, paddles→left stick, A→A, WinForms config UI, verified through XInput.
 - Next (when hardware arrives): `ZwiftKit.Ble` with `Windows.Devices.Bluetooth`, implementing `ITrainer` (Zwift
   protocol) and `IPlayControllers` (via `ZwiftPlayConnection`, try unencrypted first), then a device picker in the UI.
-- Later: feed grade from the game into `GamepadMapper.GradePercent`. Possibly a different ERG target policy.
+- Done: grade from Trackmania via the plugin (`plugin/`). Verify the grade sign and size on real slopes in game.
+- Consider: rate-limiting ERG updates to a real trainer (grade arrives at 10 Hz). Possibly a different ERG target policy.
 - Unknown: trainer riding-data fields 5/6, Play battery `0x19` format, and an official gear table.
